@@ -1,0 +1,713 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>集中の海 — Focus Sea | Museの工房</title>
+<meta name="description" content="波の音（Web Audio生成）と潮の満ち引きアニメーションで集中する、ポモドーロ連動の海辺タイマー。集中が進むほど潮が満ちてきます。">
+<meta name="theme-color" content="#082f49">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cpath d='M5 62 Q25 42 45 62 T85 62 L95 62 L95 92 L5 92 Z' fill='%2338bdf8'/%3E%3Ccircle cx='72' cy='26' r='15' fill='%23fde68a'/%3E%3C/svg%3E">
+<style>
+  :root{
+    --bg:#041e33; --bg2:#082f49; --panel:rgba(10,42,67,.78); --panel2:rgba(14,58,90,.85);
+    --text:#f0f9ff; --muted:#a5c8e0; --line:rgba(186,230,253,.18);
+    --accent:#38bdf8; --accent2:#fbbf24; --ok:#34d399; --pink:#fb7185;
+    --shadow:0 24px 60px rgba(0,0,0,.45); --chip:rgba(56,189,248,.14); --chip-line:rgba(56,189,248,.4);
+  }
+  html[data-scene="dawn"]{
+    --bg:#2b1a3a; --bg2:#7c2d4e; --panel:rgba(58,30,58,.78); --panel2:rgba(84,42,74,.85);
+    --text:#fff7ed; --muted:#f3c6b8; --line:rgba(254,215,170,.22);
+    --accent:#fb923c; --accent2:#fde68a; --chip:rgba(251,146,60,.16); --chip-line:rgba(251,146,60,.45);
+  }
+  html[data-scene="day"]{
+    --bg:#7dd3fc; --bg2:#e0f2fe; --panel:rgba(255,255,255,.82); --panel2:rgba(255,255,255,.92);
+    --text:#0c2d48; --muted:#38607f; --line:rgba(12,45,72,.16);
+    --accent:#0284c7; --accent2:#d97706; --ok:#059669; --pink:#e11d48;
+    --shadow:0 20px 44px rgba(2,80,130,.25); --chip:rgba(2,132,199,.1); --chip-line:rgba(2,132,199,.35);
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;min-height:100%}
+  body{
+    font-family:ui-rounded,"Hiragino Maru Gothic ProN","Hiragino Sans",system-ui,-apple-system,"Segoe UI",sans-serif;
+    background:linear-gradient(180deg,var(--bg),var(--bg2));
+    color:var(--text); min-height:100vh; overflow-x:hidden;
+    transition:background .6s ease,color .6s ease;
+  }
+  #sea{position:fixed;inset:0;width:100%;height:100%;z-index:0}
+  .wrap{position:relative;z-index:1;width:min(880px,100%);margin:0 auto;padding:20px 16px 120px}
+  header{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+  .brand{display:flex;align-items:center;gap:11px}
+  .logo{width:46px;height:46px;display:grid;place-items:center;font-size:25px;border-radius:14px;
+    background:var(--panel);border:1px solid var(--line);box-shadow:var(--shadow)}
+  .brand .name{font-weight:900;font-size:18px;line-height:1.2}
+  .brand .sub{color:var(--muted);font-size:12.5px;font-weight:700;letter-spacing:.08em}
+  .head-actions{display:flex;gap:8px;flex-wrap:wrap}
+  button{font:inherit;font-weight:800;border:0;border-radius:999px;cursor:pointer;color:inherit}
+  button:focus-visible,input:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+  .ghost{background:var(--panel);border:1px solid var(--line);padding:9px 15px;backdrop-filter:blur(8px);
+    transition:transform .12s ease,filter .12s ease}
+  .ghost:hover{filter:brightness(1.12)} .ghost:active{transform:scale(.97)}
+  .ghost[aria-pressed="true"]{background:var(--chip);border-color:var(--chip-line);color:var(--accent)}
+
+  .hero{text-align:center;padding:34px 8px 8px}
+  .hero .kicker{color:var(--accent);font-weight:900;letter-spacing:.28em;font-size:12px}
+  h1{margin:10px 0 8px;font-size:clamp(34px,7vw,56px);line-height:1.1}
+  .hero p{margin:0 auto;color:var(--muted);line-height:1.85;max-width:56ch;font-size:15px}
+  .hero p b{color:var(--text)}
+
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:24px;
+    box-shadow:var(--shadow);backdrop-filter:blur(10px);padding:24px;margin-top:20px}
+  .card h2{margin:0 0 14px;font-size:19px}
+  .card h2 .note{font-size:12.5px;color:var(--muted);font-weight:700;margin-left:8px}
+
+  /* timer */
+  .phase-row{display:flex;justify-content:center;gap:8px;flex-wrap:wrap}
+  .phase{padding:7px 16px;border-radius:999px;background:var(--chip);border:1px solid var(--chip-line);
+    color:var(--accent);font-weight:900;font-size:13.5px}
+  .phase.break{color:var(--ok);border-color:rgba(52,211,153,.45);background:rgba(52,211,153,.12)}
+  .phase.idle{color:var(--muted);border-color:var(--line);background:transparent}
+  .breath-wrap{display:flex;flex-direction:column;align-items:center;margin:16px 0 2px}
+  #breath{width:118px;height:118px;border-radius:50%;display:grid;place-items:center;text-align:center;
+    background:radial-gradient(circle at 35% 30%,rgba(255,255,255,.35),var(--chip) 62%,transparent 78%);
+    border:2px solid var(--chip-line);will-change:transform}
+  #breath .b-label{font-weight:900;font-size:15px;color:var(--accent)}
+  #breath .b-sub{font-size:11px;color:var(--muted);font-weight:700}
+  .time{font-size:clamp(64px,15vw,104px);font-weight:900;text-align:center;line-height:1.05;
+    font-variant-numeric:tabular-nums;letter-spacing:.02em;margin:6px 0 2px;
+    text-shadow:0 10px 34px rgba(0,0,0,.35)}
+  .ends-at{text-align:center;color:var(--muted);font-weight:700;font-size:13.5px;min-height:20px}
+  .tide-bar{height:14px;border-radius:999px;background:rgba(125,211,252,.16);border:1px solid var(--line);
+    overflow:hidden;margin:16px 0 6px}
+  .tide-fill{height:100%;width:0%;border-radius:999px;
+    background:linear-gradient(90deg,#0ea5e9,var(--accent),#a5f3fc);transition:width .5s linear}
+  .tide-cap{display:flex;justify-content:space-between;color:var(--muted);font-size:12px;font-weight:800}
+  .controls{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin-top:18px}
+  .primary{background:linear-gradient(180deg,#7dd3fc,var(--accent));color:#082f49;
+    padding:14px 34px;font-size:17px;box-shadow:0 12px 30px rgba(56,189,248,.35);
+    transition:transform .14s ease,filter .14s ease}
+  html[data-scene="dawn"] .primary{background:linear-gradient(180deg,#fdba74,var(--accent));color:#431407}
+  html[data-scene="day"] .primary{color:#fff}
+  .primary:hover{transform:translateY(-2px);filter:brightness(1.06)}
+  .primary:active{transform:scale(.98)}
+  .controls .ghost{padding:13px 22px;font-size:15px}
+  .task-row{margin-top:18px}
+  .task-row label{display:block;font-weight:800;font-size:13px;color:var(--muted);margin-bottom:7px}
+  .task-row input{width:100%;font:inherit;font-weight:700;color:var(--text);
+    background:var(--panel2);border:1px solid var(--line);border-radius:14px;padding:13px 16px}
+  .task-row input::placeholder{color:var(--muted);opacity:.75}
+
+  .seg{display:flex;gap:8px;flex-wrap:wrap}
+  .seg button{background:var(--panel2);border:1px solid var(--line);padding:10px 17px;font-size:14.5px;
+    transition:transform .12s ease,filter .12s ease}
+  .seg button:hover{filter:brightness(1.12)} .seg button:active{transform:scale(.96)}
+  .seg button[aria-pressed="true"]{background:var(--chip);border-color:var(--chip-line);color:var(--accent)}
+  .field{margin-bottom:18px}.field:last-child{margin-bottom:0}
+  .field .cap{font-weight:800;font-size:13px;color:var(--muted);margin-bottom:8px}
+  .field .cap b{color:var(--text)}
+  input[type="range"]{width:100%;accent-color:var(--accent);height:28px}
+  .hint{color:var(--muted);font-size:13px;line-height:1.75;margin:10px 0 0}
+
+  .stats{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+  .stat{background:var(--panel2);border:1px solid var(--line);border-radius:17px;padding:15px;text-align:center}
+  .stat .num{font-size:29px;font-weight:900;font-variant-numeric:tabular-nums;line-height:1.15}
+  .stat .cap{font-size:11.5px;color:var(--muted);font-weight:800;letter-spacing:.06em}
+  .week{display:flex;align-items:flex-end;gap:8px;height:92px;margin-top:18px;padding:0 2px}
+  .day{flex:1;display:flex;flex-direction:column;align-items:center;gap:6px;height:100%;justify-content:flex-end}
+  .day .bar{width:100%;max-width:44px;border-radius:9px 9px 4px 4px;min-height:4px;
+    background:linear-gradient(180deg,#7dd3fc,var(--accent));transition:height .5s ease}
+  .day.today .bar{background:linear-gradient(180deg,#fde68a,var(--accent2))}
+  .day .d-cap{font-size:11px;color:var(--muted);font-weight:800}
+  .day .d-min{font-size:11.5px;font-weight:900;font-variant-numeric:tabular-nums}
+
+  footer{margin-top:34px;text-align:center;color:var(--muted);font-size:13.5px;line-height:2}
+  footer a{color:var(--accent);font-weight:800;text-decoration:none}
+  footer a:hover{text-decoration:underline}
+  .toast{position:fixed;left:50%;bottom:26px;transform:translate(-50%,16px);z-index:60;
+    background:var(--panel2);color:var(--text);border:1px solid var(--chip-line);
+    padding:11px 20px;border-radius:999px;font-weight:800;font-size:14px;box-shadow:var(--shadow);
+    opacity:0;pointer-events:none;transition:opacity .25s ease,transform .25s ease;max-width:92vw;text-align:center}
+  .toast.show{opacity:1;transform:translate(-50%,0)}
+  @media (max-width:560px){ .stats{grid-template-columns:1fr 1fr 1fr;gap:8px} .stat .num{font-size:22px}
+    .card{padding:19px 16px} }
+  @media (prefers-reduced-motion:reduce){ *{transition-duration:.001s !important} }
+</style>
+</head>
+<body>
+<canvas id="sea" aria-hidden="true"></canvas>
+
+<div class="wrap">
+  <header>
+    <div class="brand">
+      <div class="logo" aria-hidden="true">🌊</div>
+      <div>
+        <div class="name">集中の海</div>
+        <div class="sub">FOCUS SEA — Museの工房</div>
+      </div>
+    </div>
+    <div class="head-actions" role="group" aria-label="景色">
+      <button class="ghost" type="button" data-scene-btn="night" aria-pressed="true">🌙 夜の海</button>
+      <button class="ghost" type="button" data-scene-btn="dawn" aria-pressed="false">🌅 朝焼け</button>
+      <button class="ghost" type="button" data-scene-btn="day" aria-pressed="false">☀️ 昼の海</button>
+    </div>
+  </header>
+
+  <div class="hero">
+    <div class="kicker">FOCUS SEA</div>
+    <h1>潮が満ちるまで、<br>ひとつに集中しよう</h1>
+    <p>波の音はこのページが<b>その場で生成</b>しています（音声ファイルなし）。
+       集中が進むほど画面の<b>潮が満ちて</b>いき、満潮でひと区切り。休憩では潮が引いていきます。</p>
+  </div>
+
+  <section class="card" aria-labelledby="timerTitle">
+    <h2 id="timerTitle" class="sr" hidden>タイマー</h2>
+    <div class="phase-row">
+      <span class="phase idle" id="phaseBadge">🌊 準備中 — 潮はまだ引いています</span>
+      <span class="phase idle" id="cycleBadge">今日 0 回目</span>
+    </div>
+    <div class="breath-wrap">
+      <div id="breath" aria-hidden="true">
+        <div><div class="b-label" id="breathLabel">呼吸</div><div class="b-sub" id="breathSub">波に合わせて</div></div>
+      </div>
+    </div>
+    <div class="time" id="timeDisplay" role="timer" aria-label="残り時間">25:00</div>
+    <div class="ends-at" id="endsAt"></div>
+    <div class="tide-bar" aria-hidden="true"><div class="tide-fill" id="tideFill"></div></div>
+    <div class="tide-cap"><span>干潮</span><span id="tidePct">0%</span><span>満潮</span></div>
+    <div class="controls">
+      <button class="primary" id="startBtn" type="button">▶ 集中をはじめる</button>
+      <button class="ghost" id="skipBtn" type="button">⏭ 次へ</button>
+      <button class="ghost" id="resetBtn" type="button">↺ リセット</button>
+    </div>
+    <div class="task-row">
+      <label for="taskInput">🎯 今やること（1つだけ）</label>
+      <input id="taskInput" type="text" maxlength="80" placeholder="例: 英単語を20個おぼえる" autocomplete="off">
+    </div>
+  </section>
+
+  <section class="card" aria-labelledby="soundTitle">
+    <h2 id="soundTitle">🎧 波の音<span class="note">Web Audioで生成・ファイルなし</span></h2>
+    <div class="field">
+      <div class="cap">音</div>
+      <div class="seg" id="soundSeg">
+        <button type="button" data-sound="off" aria-pressed="true">🔇 なし</button>
+        <button type="button" data-sound="calm" aria-pressed="false">🌊 穏やかな波</button>
+        <button type="button" data-sound="surf" aria-pressed="false">🏄 寄せ波</button>
+        <button type="button" data-sound="evening" aria-pressed="false">🌇 夕凪</button>
+      </div>
+    </div>
+    <div class="field">
+      <div class="cap">音量 <b id="volLabel">60%</b></div>
+      <input type="range" id="volRange" min="0" max="100" value="60" aria-label="音量">
+    </div>
+    <div class="field">
+      <div class="cap">波の周期（呼吸ガイドと連動）</div>
+      <div class="seg" id="periodSeg">
+        <button type="button" data-period="6" aria-pressed="false">6秒・軽やか</button>
+        <button type="button" data-period="8" aria-pressed="true">8秒・標準</button>
+        <button type="button" data-period="11" aria-pressed="false">11秒・深呼吸</button>
+      </div>
+      <p class="hint">円がふくらむあいだ吸って、しぼむあいだ吐く。波の音の盛り上がりも同じ周期です。音は「集中をはじめる」を押したとき（または音を選んだとき）に鳴り始めます。</p>
+    </div>
+  </section>
+
+  <section class="card" aria-labelledby="planTitle">
+    <h2 id="planTitle">⏱ 時間の組み立て</h2>
+    <div class="field">
+      <div class="cap">集中</div>
+      <div class="seg" id="focusSeg">
+        <button type="button" data-focus="15" aria-pressed="false">15分</button>
+        <button type="button" data-focus="25" aria-pressed="true">25分</button>
+        <button type="button" data-focus="45" aria-pressed="false">45分</button>
+        <button type="button" data-focus="1" aria-pressed="false">1分・お試し</button>
+      </div>
+    </div>
+    <div class="field">
+      <div class="cap">休憩</div>
+      <div class="seg" id="breakSeg">
+        <button type="button" data-break="5" aria-pressed="true">5分</button>
+        <button type="button" data-break="10" aria-pressed="false">10分</button>
+        <button type="button" data-break="1" aria-pressed="false">1分・お試し</button>
+      </div>
+      <p class="hint">集中→休憩を自動で繰り返します。タブを閉じても・再読み込みしても、終了時刻から逆算して続きから再開します。離れているあいだに終わっていたら、完了として記録します。</p>
+    </div>
+  </section>
+
+  <section class="card" aria-labelledby="statsTitle">
+    <h2 id="statsTitle">🧂 集中の記録<span class="note">このブラウザに保存</span></h2>
+    <div class="stats">
+      <div class="stat"><div class="num" id="statTodayMin">0</div><div class="cap">今日の集中（分）</div></div>
+      <div class="stat"><div class="num" id="statTodayCount">0</div><div class="cap">今日の満潮（回）</div></div>
+      <div class="stat"><div class="num" id="statTotalMin">0</div><div class="cap">累計の集中（分）</div></div>
+    </div>
+    <div class="week" id="weekChart" aria-label="直近7日間の集中時間"></div>
+  </section>
+
+  <footer>
+    <div>🌊 集中の海 — <a href="https://studysaltmuse.github.io/">Museの工房</a>の作品です</div>
+    <div>勉強のおともには <a href="https://studysaltmuse.github.io/study-salt/">Study Salt</a> もどうぞ</div>
+  </footer>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script>
+(() => {
+  "use strict";
+  const $ = (id) => document.getElementById(id);
+  const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const KEY = "focus-sea-v1";
+
+  /* ---------------- state ---------------- */
+  const todayKey = (d = new Date()) =>
+    d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+
+  let S = {
+    scene: "night", sound: "off", volume: 60, period: 8,
+    focusMin: 25, breakMin: 5, task: "",
+    phase: "idle",            // idle | focus | break
+    running: false,
+    endsAt: 0,                // epoch ms when running
+    remainMs: 25 * 60 * 1000, // when paused / idle
+    phaseTotalMs: 25 * 60 * 1000,
+    log: {},                  // "YYYY-MM-DD" -> {min, count}
+  };
+  try {
+    const saved = JSON.parse(localStorage.getItem(KEY) || "null");
+    if (saved && typeof saved === "object") S = Object.assign(S, saved);
+  } catch (_) {}
+  if (!S.log || typeof S.log !== "object") S.log = {};
+
+  function save() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (_) {} }
+
+  /* ---------------- toast ---------------- */
+  const toast = $("toast"); let toastTimer = null;
+  function showToast(text) {
+    toast.textContent = text; toast.classList.add("show");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toast.classList.remove("show"), 3200);
+  }
+
+  /* ---------------- audio: generated waves ---------------- */
+  // Filtered noise whose gain + filter swell on the wave period.
+  // Presets differ in filter range, swell depth and a faint wind layer.
+  const PRESETS = {
+    calm:    { base: 420, peak: 760,  depth: 0.55, level: 0.5,  wind: 0.0 },
+    surf:    { base: 520, peak: 1500, depth: 0.85, level: 0.62, wind: 0.12 },
+    evening: { base: 300, peak: 520,  depth: 0.4,  level: 0.42, wind: 0.22 },
+  };
+  let AC = null, waveNodes = null;
+  function ensureAudio() {
+    if (!AC) {
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      if (!Ctx) return false;
+      AC = new Ctx();
+    }
+    if (AC.state === "suspended") AC.resume();
+    return true;
+  }
+  function noiseBuffer() {
+    const len = AC.sampleRate * 4;
+    const buf = AC.createBuffer(1, len, AC.sampleRate);
+    const ch = buf.getChannelData(0);
+    let last = 0;
+    for (let i = 0; i < len; i++) {           // pinkish noise
+      const white = Math.random() * 2 - 1;
+      last = (last + 0.02 * white) / 1.02;
+      ch[i] = last * 3.2;
+    }
+    return buf;
+  }
+  function stopWaves() {
+    if (!waveNodes) return;
+    const n = waveNodes; waveNodes = null;
+    try {
+      n.master.gain.setTargetAtTime(0, AC.currentTime, 0.25);
+      setTimeout(() => { try { n.src.stop(); n.windSrc && n.windSrc.stop(); } catch (_) {} }, 900);
+    } catch (_) {}
+  }
+  function startWaves() {
+    if (S.sound === "off" || !ensureAudio()) return;
+    stopWaves();
+    const p = PRESETS[S.sound] || PRESETS.calm;
+    const src = AC.createBufferSource();
+    src.buffer = noiseBuffer(); src.loop = true;
+    const filter = AC.createBiquadFilter();
+    filter.type = "lowpass"; filter.Q.value = 0.6; filter.frequency.value = p.base;
+    const swell = AC.createGain(); swell.gain.value = 1 - p.depth / 2;
+    const master = AC.createGain(); master.gain.value = 0;
+    src.connect(filter).connect(swell).connect(master).connect(AC.destination);
+
+    const lfo = AC.createOscillator(); lfo.type = "sine";
+    lfo.frequency.value = 1 / S.period;
+    const lfoGain = AC.createGain(); lfoGain.gain.value = p.depth / 2;
+    lfo.connect(lfoGain).connect(swell.gain);
+    const lfoFilter = AC.createGain(); lfoFilter.gain.value = (p.peak - p.base) / 2;
+    filter.frequency.value = (p.base + p.peak) / 2;
+    lfo.connect(lfoFilter).connect(filter.frequency);
+
+    let windSrc = null;
+    if (p.wind > 0) {
+      windSrc = AC.createBufferSource();
+      windSrc.buffer = noiseBuffer(); windSrc.loop = true; windSrc.playbackRate.value = 0.7;
+      const bp = AC.createBiquadFilter(); bp.type = "bandpass"; bp.frequency.value = 900; bp.Q.value = 0.4;
+      const wg = AC.createGain(); wg.gain.value = p.wind;
+      windSrc.connect(bp).connect(wg).connect(master);
+      windSrc.start();
+    }
+    src.start(); lfo.start();
+    master.gain.setTargetAtTime(p.level * (S.volume / 100), AC.currentTime, 0.6);
+    waveNodes = { src, windSrc, master, preset: p };
+  }
+  function applyVolume() {
+    if (waveNodes) waveNodes.master.gain.setTargetAtTime(
+      waveNodes.preset.level * (S.volume / 100), AC.currentTime, 0.1);
+  }
+  function chime(kind) {
+    if (!ensureAudio()) return;
+    const notes = kind === "focus-done" ? [523.25, 659.25, 783.99] : [783.99, 659.25, 523.25];
+    notes.forEach((freq, i) => {
+      const o = AC.createOscillator(), g = AC.createGain();
+      o.type = "sine"; o.frequency.value = freq;
+      const t = AC.currentTime + i * 0.22;
+      g.gain.setValueAtTime(0, t);
+      g.gain.linearRampToValueAtTime(0.16, t + 0.03);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 1.4);
+      o.connect(g).connect(AC.destination);
+      o.start(t); o.stop(t + 1.5);
+    });
+  }
+
+  /* ---------------- timer ---------------- */
+  const timeDisplay = $("timeDisplay"), endsAtEl = $("endsAt"),
+        phaseBadge = $("phaseBadge"), cycleBadge = $("cycleBadge"),
+        startBtn = $("startBtn"), tideFill = $("tideFill"), tidePct = $("tidePct");
+
+  function remainNow() {
+    return S.running ? Math.max(0, S.endsAt - Date.now()) : S.remainMs;
+  }
+  function progress() {  // 0..1 through current phase
+    if (S.phase === "idle") return 0;
+    return Math.min(1, Math.max(0, 1 - remainNow() / S.phaseTotalMs));
+  }
+  // tide level shown on canvas: rises during focus, falls during break
+  function tideLevel() {
+    if (S.phase === "focus") return 0.18 + 0.62 * progress();
+    if (S.phase === "break") return 0.80 - 0.55 * progress();
+    return 0.18;
+  }
+  function fmt(ms) {
+    const s = Math.ceil(ms / 1000);
+    return String(Math.floor(s / 60)).padStart(2, "0") + ":" + String(s % 60).padStart(2, "0");
+  }
+  function recordFocus() {
+    const k = todayKey();
+    const e = S.log[k] || { min: 0, count: 0 };
+    e.min += S.focusMin; e.count += 1;
+    S.log[k] = e;
+  }
+  function setPhase(phase, autoStart) {
+    S.phase = phase;
+    const mins = phase === "focus" ? S.focusMin : S.breakMin;
+    S.phaseTotalMs = mins * 60 * 1000;
+    S.remainMs = S.phaseTotalMs;
+    S.running = !!autoStart;
+    S.endsAt = autoStart ? Date.now() + S.remainMs : 0;
+    save(); render();
+  }
+  function completePhase(silent) {
+    if (S.phase === "focus") {
+      recordFocus();
+      if (!silent) { chime("focus-done"); showToast("🌊 満潮！集中おつかれさま。潮が引くあいだ休憩しよう"); }
+      setPhase("break", true);
+    } else if (S.phase === "break") {
+      if (!silent) { chime("break-done"); showToast("🧂 休憩おわり。また潮が満ちてくるよ"); }
+      setPhase("focus", true);
+    }
+  }
+  function tick() {
+    if (S.running && remainNow() <= 0) completePhase(false);
+    render();
+  }
+  function render() {
+    const remain = remainNow();
+    timeDisplay.textContent = fmt(remain);
+    const pct = Math.round((S.phase === "idle" ? 0 : progress()) * 100);
+    tideFill.style.width = pct + "%";
+    tidePct.textContent = pct + "%";
+    const today = S.log[todayKey()] || { min: 0, count: 0 };
+    cycleBadge.textContent = "今日 " + today.count + " 回の満潮";
+    if (S.phase === "idle") {
+      phaseBadge.className = "phase idle";
+      phaseBadge.textContent = "🌊 準備中 — 潮はまだ引いています";
+      startBtn.textContent = "▶ 集中をはじめる";
+      endsAtEl.textContent = S.task ? "🎯 " + S.task : "";
+    } else if (S.phase === "focus") {
+      phaseBadge.className = "phase";
+      phaseBadge.textContent = S.running ? "🌊 集中中 — 潮が満ちてきています" : "⏸ 一時停止中（集中）";
+      startBtn.textContent = S.running ? "⏸ 一時停止" : "▶ 再開する";
+      endsAtEl.textContent = (S.task ? "🎯 " + S.task + "　" : "") +
+        (S.running ? "満潮は " + new Date(S.endsAt).toLocaleTimeString("ja-JP", { hour: "2-digit", minute: "2-digit" }) + " ごろ" : "");
+    } else {
+      phaseBadge.className = "phase break";
+      phaseBadge.textContent = S.running ? "🍵 休憩中 — 潮が引いていきます" : "⏸ 一時停止中（休憩）";
+      startBtn.textContent = S.running ? "⏸ 一時停止" : "▶ 再開する";
+      endsAtEl.textContent = S.running
+        ? "休憩おわりは " + new Date(S.endsAt).toLocaleTimeString("ja-JP", { hour: "2-digit", minute: "2-digit" }) + " ごろ" : "";
+    }
+    document.title = (S.phase === "idle" ? "" : fmt(remain) + " ") + "集中の海 — Focus Sea";
+    renderStats();
+  }
+  function renderStats() {
+    const today = S.log[todayKey()] || { min: 0, count: 0 };
+    $("statTodayMin").textContent = today.min;
+    $("statTodayCount").textContent = today.count;
+    let total = 0;
+    for (const k in S.log) total += (S.log[k] && S.log[k].min) || 0;
+    $("statTotalMin").textContent = total;
+    const chart = $("weekChart");
+    if (!chart.children.length) {
+      for (let i = 0; i < 7; i++) {
+        const d = document.createElement("div");
+        d.className = "day";
+        d.innerHTML = '<div class="d-min"></div><div class="bar"></div><div class="d-cap"></div>';
+        chart.appendChild(d);
+      }
+    }
+    const days = [];
+    for (let i = 6; i >= 0; i--) {
+      const d = new Date(); d.setDate(d.getDate() - i);
+      days.push({ key: todayKey(d), label: "日月火水木金土"[d.getDay()], min: (S.log[todayKey(d)] || {}).min || 0 });
+    }
+    const max = Math.max(25, ...days.map((d) => d.min));
+    days.forEach((d, i) => {
+      const el = chart.children[i];
+      el.className = "day" + (i === 6 ? " today" : "");
+      el.querySelector(".bar").style.height = Math.max(4, (d.min / max) * 58) + "px";
+      el.querySelector(".d-min").textContent = d.min ? d.min + "分" : "";
+      el.querySelector(".d-cap").textContent = i === 6 ? "今日" : d.label;
+    });
+  }
+
+  startBtn.addEventListener("click", () => {
+    if (S.phase === "idle") {
+      setPhase("focus", true);
+      if (S.sound !== "off") startWaves();
+      showToast("🌊 集中スタート。潮が満ちるまで" + S.focusMin + "分");
+    } else if (S.running) {
+      S.remainMs = remainNow(); S.running = false; S.endsAt = 0;
+      save(); render();
+    } else {
+      S.running = true; S.endsAt = Date.now() + S.remainMs;
+      save(); render();
+      if (S.sound !== "off" && !waveNodes) startWaves();
+    }
+  });
+  $("skipBtn").addEventListener("click", () => {
+    if (S.phase === "idle") { showToast("まずは「集中をはじめる」からどうぞ"); return; }
+    if (S.phase === "focus") { showToast("⏭ 集中を切り上げて休憩へ（記録には入りません）"); setPhase("break", true); }
+    else { showToast("⏭ 休憩を切り上げて集中へ"); setPhase("focus", true); }
+  });
+  $("resetBtn").addEventListener("click", () => {
+    S.phase = "idle"; S.running = false; S.endsAt = 0;
+    S.phaseTotalMs = S.focusMin * 60 * 1000; S.remainMs = S.phaseTotalMs;
+    save(); render(); showToast("↺ 潮をリセットしました");
+  });
+  $("taskInput").addEventListener("input", (e) => { S.task = e.target.value.trim(); save(); render(); });
+
+  /* ---------------- settings UI ---------------- */
+  function segWire(id, attr, get, set) {
+    const seg = $(id);
+    const paint = () => seg.querySelectorAll("button").forEach((b) =>
+      b.setAttribute("aria-pressed", String(String(get()) === b.dataset[attr])));
+    seg.addEventListener("click", (e) => {
+      const btn = e.target.closest("button"); if (!btn) return;
+      set(btn.dataset[attr]); paint();
+    });
+    paint();
+    return paint;
+  }
+  segWire("soundSeg", "sound", () => S.sound, (v) => {
+    S.sound = v; save();
+    if (v === "off") stopWaves(); else startWaves();
+  });
+  segWire("periodSeg", "period", () => S.period, (v) => {
+    S.period = Number(v); save();
+    if (waveNodes) startWaves();
+  });
+  segWire("focusSeg", "focus", () => S.focusMin, (v) => {
+    S.focusMin = Number(v); save();
+    if (S.phase === "idle") { S.phaseTotalMs = S.focusMin * 60000; S.remainMs = S.phaseTotalMs; save(); }
+    render();
+  });
+  segWire("breakSeg", "break", () => S.breakMin, (v) => { S.breakMin = Number(v); save(); render(); });
+
+  const volRange = $("volRange");
+  volRange.value = S.volume;
+  $("volLabel").textContent = S.volume + "%";
+  volRange.addEventListener("input", () => {
+    S.volume = Number(volRange.value);
+    $("volLabel").textContent = S.volume + "%";
+    save(); applyVolume();
+  });
+
+  const sceneBtns = document.querySelectorAll("[data-scene-btn]");
+  function applyScene(scene) {
+    S.scene = scene;
+    document.documentElement.dataset.scene = scene === "night" ? "" : scene;
+    sceneBtns.forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.sceneBtn === scene)));
+    document.querySelector('meta[name="theme-color"]').setAttribute("content",
+      scene === "day" ? "#7dd3fc" : scene === "dawn" ? "#7c2d4e" : "#082f49");
+    save();
+  }
+  sceneBtns.forEach((b) => b.addEventListener("click", () => applyScene(b.dataset.sceneBtn)));
+
+  /* ---------------- sea canvas ---------------- */
+  const canvas = $("sea"), ctx = canvas.getContext("2d");
+  let W = 0, H = 0, stars = [], sparkles = [];
+  function resize() {
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    W = window.innerWidth; H = window.innerHeight;
+    canvas.width = W * dpr; canvas.height = H * dpr;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    stars = Array.from({ length: 90 }, () => ({
+      x: Math.random() * W, y: Math.random() * H * 0.5,
+      r: 0.6 + Math.random() * 1.6, tw: Math.random() * Math.PI * 2,
+    }));
+    sparkles = Array.from({ length: 46 }, () => ({
+      x: Math.random() * W, y: Math.random(), s: 2 + Math.random() * 5,
+      tw: Math.random() * Math.PI * 2,
+    }));
+  }
+  const SCENES = {
+    night: { sky: ["#041e33", "#0a3a5c"], orb: "#fde68a", orbGlow: "rgba(253,230,138,.35)",
+             waves: ["rgba(14,116,180,.55)", "rgba(2,132,199,.65)", "rgba(3,80,130,.85)"],
+             foam: "rgba(224,242,254,.85)", star: 1 },
+    dawn:  { sky: ["#2b1a3a", "#9a3412"], orb: "#fdba74", orbGlow: "rgba(251,146,60,.45)",
+             waves: ["rgba(124,45,78,.55)", "rgba(157,64,90,.65)", "rgba(90,32,66,.88)"],
+             foam: "rgba(255,237,213,.85)", star: 0.25 },
+    day:   { sky: ["#38bdf8", "#bae6fd"], orb: "#fef08a", orbGlow: "rgba(254,240,138,.6)",
+             waves: ["rgba(56,189,248,.5)", "rgba(14,165,233,.6)", "rgba(2,132,199,.82)"],
+             foam: "rgba(255,255,255,.95)", star: 0 },
+  };
+  let shownTide = 0.18;
+  function drawSea(now) {
+    const sc = SCENES[S.scene] || SCENES.night;
+    const grad = ctx.createLinearGradient(0, 0, 0, H);
+    grad.addColorStop(0, sc.sky[0]); grad.addColorStop(1, sc.sky[1]);
+    ctx.fillStyle = grad; ctx.fillRect(0, 0, W, H);
+
+    if (sc.star > 0) {
+      for (const st of stars) {
+        ctx.globalAlpha = sc.star * (0.35 + 0.65 * Math.abs(Math.sin(now / 1400 + st.tw)));
+        ctx.fillStyle = "#e0f2fe";
+        ctx.beginPath(); ctx.arc(st.x, st.y, st.r, 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+    }
+    // moon / sun, reflected path on the water
+    const orbX = W * 0.8, orbY = H * 0.16, orbR = Math.min(44, W * 0.06 + 18);
+    const glow = ctx.createRadialGradient(orbX, orbY, orbR * 0.4, orbX, orbY, orbR * 3.2);
+    glow.addColorStop(0, sc.orbGlow); glow.addColorStop(1, "rgba(0,0,0,0)");
+    ctx.fillStyle = glow; ctx.fillRect(orbX - orbR * 3.2, orbY - orbR * 3.2, orbR * 6.4, orbR * 6.4);
+    ctx.fillStyle = sc.orb;
+    ctx.beginPath(); ctx.arc(orbX, orbY, orbR, 0, Math.PI * 2); ctx.fill();
+    if (S.scene === "night") {  // crescent shadow
+      ctx.fillStyle = sc.sky[0];
+      ctx.beginPath(); ctx.arc(orbX + orbR * 0.45, orbY - orbR * 0.25, orbR * 0.85, 0, Math.PI * 2); ctx.fill();
+    }
+
+    shownTide += (tideLevel() - shownTide) * 0.02;   // ease toward target tide
+    const surfaceY = H * (1 - shownTide * 0.72);
+    const layers = [
+      { amp: 10, len: 0.011, speed: 0.00045, dy: 0 },
+      { amp: 14, len: 0.008, speed: -0.00032, dy: 26 },
+      { amp: 18, len: 0.0055, speed: 0.00022, dy: 58 },
+    ];
+    layers.forEach((L, li) => {
+      ctx.fillStyle = sc.waves[li];
+      ctx.beginPath();
+      ctx.moveTo(0, H);
+      for (let x = 0; x <= W; x += 6) {
+        const y = surfaceY + L.dy
+          + Math.sin(x * L.len + now * L.speed * Math.PI * 2) * L.amp
+          + Math.sin(x * L.len * 2.7 - now * L.speed * Math.PI * 3.1) * L.amp * 0.35;
+        ctx.lineTo(x, y);
+      }
+      ctx.lineTo(W, H); ctx.closePath(); ctx.fill();
+      if (li === 0) {  // foam line on the front swell
+        ctx.strokeStyle = sc.foam; ctx.lineWidth = 2; ctx.globalAlpha = 0.7;
+        ctx.beginPath();
+        for (let x = 0; x <= W; x += 6) {
+          const y = surfaceY + L.dy
+            + Math.sin(x * L.len + now * L.speed * Math.PI * 2) * L.amp
+            + Math.sin(x * L.len * 2.7 - now * L.speed * Math.PI * 3.1) * L.amp * 0.35;
+          x === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+        }
+        ctx.stroke(); ctx.globalAlpha = 1;
+      }
+    });
+    // salt-crystal sparkles drifting on the surface
+    for (const sp of sparkles) {
+      const y = surfaceY + 30 + sp.y * (H - surfaceY - 40);
+      const a = 0.25 + 0.75 * Math.abs(Math.sin(now / 900 + sp.tw));
+      ctx.globalAlpha = a * 0.8; ctx.fillStyle = "#f0f9ff";
+      ctx.save(); ctx.translate(sp.x, y); ctx.rotate(Math.PI / 4);
+      ctx.fillRect(-sp.s / 2, -sp.s / 2, sp.s, sp.s); ctx.restore();
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  /* ---------------- breathing guide ---------------- */
+  const breath = $("breath"), breathLabel = $("breathLabel"), breathSub = $("breathSub");
+  function drawBreath(now) {
+    const t = (now / 1000) % S.period;
+    const half = S.period / 2;
+    const inhaling = t < half;
+    const p = inhaling ? t / half : 1 - (t - half) / half;   // 0..1..0
+    const eased = 0.5 - 0.5 * Math.cos(p * Math.PI);
+    breath.style.transform = "scale(" + (0.82 + 0.34 * eased).toFixed(3) + ")";
+    const label = inhaling ? "吸って" : "吐いて";
+    if (breathLabel.textContent !== label) {
+      breathLabel.textContent = label;
+      breathSub.textContent = inhaling ? "波が寄せてくる" : "波が引いていく";
+    }
+  }
+
+  let rafId = null;
+  function frame(now) {
+    drawSea(reducedMotion ? 0 : now);
+    if (!reducedMotion) drawBreath(now);
+    rafId = requestAnimationFrame(frame);
+  }
+  resize();
+  window.addEventListener("resize", resize);
+  if (reducedMotion) { drawSea(0); breathLabel.textContent = "呼吸"; }
+  else {
+    rafId = requestAnimationFrame(frame);
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) { cancelAnimationFrame(rafId); rafId = null; }
+      else if (!rafId) rafId = requestAnimationFrame(frame);
+    });
+  }
+
+  /* ---------------- restore & go ---------------- */
+  applyScene(S.scene in SCENES ? S.scene : "night");
+  $("taskInput").value = S.task || "";
+  if (S.phase === "idle") { S.phaseTotalMs = S.focusMin * 60000; S.remainMs = S.phaseTotalMs; }
+  if (S.running && remainNow() <= 0) {
+    // finished while away: record it, then wait paused at the next phase
+    const wasFocus = S.phase === "focus";
+    if (wasFocus) recordFocus();
+    setPhase(wasFocus ? "break" : "focus", false);
+    setTimeout(() => showToast(wasFocus
+      ? "🌊 離れているあいだに満潮になりました。記録しておいたよ"
+      : "🧂 離れているあいだに休憩が終わりました"), 500);
+  } else if (S.running) {
+    setTimeout(() => showToast("🌊 おかえり。タイマーは続きから動いています"), 500);
+  }
+  render();
+  setInterval(tick, 250);
+})();
+</script>
+</body>
+</html>
